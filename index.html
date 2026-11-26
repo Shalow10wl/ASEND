@@ -79,6 +79,16 @@ select.field{appearance:none;-webkit-appearance:none}
 .txt-btn.on{background:var(--fill);color:var(--inv);border-color:var(--fill)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.opt-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:13px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card2);min-width:0;color:var(--text)}
+.opt-card b{font-size:15px;font-weight:700;line-height:1.2}
+.opt-card span{font-size:12px;color:var(--dim);line-height:1.3}
+.opt-card.on{background:var(--fill);border-color:var(--fill);color:var(--inv)}
+.opt-card.on span{color:var(--inv);opacity:.7}
+.grid3 .opt-card{padding:12px 10px}
+.grid3 .opt-card b{font-size:14px}
+.grid3 .opt-card span{font-size:11.5px}
+.mini-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.mini-field>span{font-size:12px;font-weight:600;color:var(--dim);margin-left:2px}
 .av{border-radius:24%;background:var(--card2);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0}
 .av img{width:100%;height:100%;object-fit:cover;image-rendering:pixelated}
 .banner{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border-radius:18px;background:var(--card) center/cover no-repeat;border:1px solid var(--line);position:relative;overflow:hidden}
@@ -150,12 +160,9 @@ const CONFIG={
   decayXP:5,                // XP que pierde por día (nunca baja de nivel)
   limitOptions:[30,60,90,120,180],   // límites rápidos del cronómetro (minutos)
   breakOptions:[5,10,15,20],         // descansos rápidos (minutos)
-  blockPresets:[            // bloques automáticos trabajo/descanso (minutos)
-    {id:"off",l:"Sin bloques"},
-    {id:"25-5",w:25,b:5,l:"25 / 5"},
-    {id:"50-10",w:50,b:10,l:"50 / 10"},
-    {id:"90-15",w:90,b:15,l:"90 / 15"},
-  ],
+  blockDefaults:[[25,5],[50,10],[90,15]], // bloques trabajo/descanso iniciales [trabajo, descanso] en minutos
+  blockSaved:3,             // cuántos bloques se guardan; al usar uno nuevo se borra el que hace más que no usás
+  goalHours:[1,2,3,5,7,10], // opciones rápidas de horas para metas semanales
   maxImageMB:2.5,           // tamaño máximo de imagen o GIF de fondo
   alarmMaxMin:0,            // 0 = la alarma suena hasta que la parás; otro número = se calla sola a esos minutos
   tapMaxSec:2,              // los sonidos propios al tocar se cortan a esta duración
@@ -352,7 +359,7 @@ const statOf=id=>STATS.find(s=>s.id===id)||{id:"",name:"General",short:"Gral.",i
 const skillOf=id=>G.skills.find(s=>s.id===id);
 const norm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim();
 const findSkill=name=>{const n=norm(name);return n?G.skills.find(s=>norm(s.name)===n):null;};
-function createSkill(name,stat){const s={id:uid("sk"),name:name.trim().slice(0,40),stat,goalMin:0,photos:[],notes:[],collections:[]};G.skills.push(s);return s;}
+function createSkill(name,stat){const s={id:uid("sk"),name:name.trim().slice(0,40),stat,photos:[],notes:[],collections:[]};G.skills.push(s);return s;}
 const fontCss=id=>(FONTS.find(f=>f.id===id)||FONTS[0]).css;
 const shadeCss=(v,onImg)=>v==="auto"||!v?(onImg?"#ffffff":"var(--text)"):v;
 const toMin=s=>{const[h,m]=String(s||"00:00").split(":").map(Number);return(h||0)*60+(m||0);};
@@ -377,25 +384,40 @@ function fresh(){return{
   bannerImage:null,bannerFont:"inter",bannerShade:"auto",nameFont:"inter",nameShade:"auto",profileBorder:null,profileBg:null,
   stats:Object.fromEntries(STATS.map(s=>[s.id,{xp:0,level:1,lastActive:today()}])),
   overallLevel:1,overallXP:0,totalXP:0,joinDate:today(),lastDecayCheck:today(),
-  skills:DEFAULT_SKILLS.map(s=>({...s,goalMin:0,photos:[],notes:[],collections:[]})),
+  skills:DEFAULT_SKILLS.map(s=>({...s,photos:[],notes:[],collections:[]})),
   quick:DEFAULT_QUICK.map(q=>({...q})),
   missions:JSON.parse(JSON.stringify(DEFAULT_MISSIONS)),
   log:[],diary:[],unlockedBadges:[],showcaseTrophies:[],activeShowcases:["trophies"],featuredSkills:[],missionsCompleted:0,
-  timer:null,lastSkill:null,timerPrefs:{limit:0,block:"off"},
+  timer:null,lastSkill:null,timerPrefs:{limit:0,block:null,blocks:CONFIG.blockDefaults.map((x,i)=>({w:x[0],b:x[1],used:i}))},
+  goals:[],goalsLegacy:0,
   prefs:{theme:"light",keepAwake:true,tapSound:"pop",alarmSound:"classic"},
 };}
 
 function normalize(g){
   const f=fresh();
+  const migGoals=!Array.isArray(g.goals);
   for(const k in f)if(g[k]===undefined||g[k]===null&&typeof f[k]==="object"&&f[k]!==null)g[k]=f[k];
   if(!Array.isArray(g.missions))g.missions=(g.missions&&g.missions.main)||[];
   STATS.forEach(s=>{if(!g.stats[s.id])g.stats[s.id]={xp:0,level:1,lastActive:today()};if(!g.stats[s.id].lastActive)g.stats[s.id].lastActive=today();});
-  g.skills.forEach(s=>{s.photos=s.photos||[];s.notes=s.notes||[];s.collections=s.collections||[];s.goalMin=s.goalMin||0;});
+  g.skills.forEach(s=>{s.photos=s.photos||[];s.notes=s.notes||[];s.collections=s.collections||[];});
+  if(migGoals){ // metas viejas (horas por habilidad) → metas nuevas
+    g.goals=[];let met=0;const cw=weekStart(today());
+    g.skills.forEach(s=>{if(!(s.goalMin>0))return;const by={};g.log.forEach(e=>{if(e.kind==="time"&&e.skill===s.id){const w=weekStart(e.day);by[w]=(by[w]||0)+(e.minutes||0);}});Object.values(by).forEach(v=>{if(v>=s.goalMin)met++;});
+      g.goals.push({id:uid("g"),week:cw,type:"hours",title:"",stat:s.stat,skill:s.id,target:s.goalMin,unit:"",prog:0,doneAt:null,repeat:true});});
+    g.goalsLegacy=met;
+  }
+  g.skills.forEach(s=>{delete s.goalMin;});
   g.log=g.log.filter(e=>e&&e.day);g.log.forEach(e=>{if(!e.id)e.id=uid("e");e.minutes=e.minutes||0;e.xp=e.xp||0;if(!e.kind)e.kind=e.minutes?"time":"quick";if(!e.start)e.start="12:00";});
   const op=g.prefs||{};
   if(op.tapSound===true)op.tapSound="pop";if(op.tapSound===false)op.tapSound="none";
   if(!op.alarmSound)op.alarmSound=op.sound===false?"vibrate":"classic";delete op.sound;
   g.prefs={...f.prefs,...op};g.timerPrefs={...f.timerPrefs,...g.timerPrefs};
+  const tp=g.timerPrefs;
+  if(typeof tp.block==="string"){const m=/^(\d+)-(\d+)$/.exec(tp.block);tp.block=m?{w:+m[1],b:+m[2]}:null;}
+  if(!Array.isArray(tp.blocks)||!tp.blocks.length)tp.blocks=f.timerPrefs.blocks;
+  if(tp.block&&!tp.blocks.some(x=>x.w===tp.block.w&&x.b===tp.block.b))tp.blocks.push({...tp.block,used:Date.now()});
+  while(tp.blocks.length>CONFIG.blockSaved)tp.blocks.splice(tp.blocks.indexOf(tp.blocks.reduce((a,x)=>x.used<a.used?x:a)),1);
+  rolloverGoals(g);
   if(!AV_BORDERS.some(b=>b.id===g.avatarBorder))g.avatarBorder="none";
   if(g.profileBorder&&!PROFILE_BORDERS.some(b=>b.id===g.profileBorder))g.profileBorder=null;
   g.unlockedBadges=g.unlockedBadges.filter(id=>BADGES.some(b=>b.id===id));
@@ -474,7 +496,24 @@ const minOn=d=>minRange(d,d);
 const statMin=st=>G.log.reduce((s,e)=>s+(e.kind==="time"&&e.stat===st?e.minutes:0),0);
 const activeDays=()=>new Set(G.log.map(e=>e.day)).size;
 function streakNow(){const days=new Set(G.log.map(e=>e.day));let d=today();if(!days.has(d))d=addDays(d,-1);let n=0;while(days.has(d)){n++;d=addDays(d,-1);}return n;}
-function goalsMet(){let n=0;G.skills.forEach(s=>{if(!s.goalMin)return;const by={};G.log.forEach(e=>{if(e.kind==="time"&&e.skill===s.id){const w=weekStart(e.day);by[w]=(by[w]||0)+e.minutes;}});Object.values(by).forEach(v=>{if(v>=s.goalMin)n++;});});return n;}
+// ── Metas semanales. type: done (puntual) | count (cantidad) | hours (horas de una actividad)
+const GOAL_TYPES=[{id:"done",l:"Puntual",d:"Se cumple o no"},{id:"count",l:"Cantidad",d:"Un número a alcanzar"},{id:"hours",l:"Horas",d:"Tiempo registrado"}];
+const weekEnd=ws=>addDays(ws,6);
+function goalProg(x){if(x.type==="hours")return x.skill?minRange(x.week,weekEnd(x.week),x.skill):0;if(x.type==="count")return x.prog||0;return x.doneAt?1:0;}
+const goalTarget=x=>x.type==="done"?1:(x.target||1);
+const goalOk=x=>goalProg(x)>=goalTarget(x);
+const goalName=x=>x.title||(skillOf(x.skill)||{}).name||"Meta";
+const fmtNum=n=>(Math.round(n*10)/10).toLocaleString("es-AR");
+function goalAmount(x){const p=goalProg(x);if(x.type==="hours")return `${fmtH(p)} / ${fmtH(x.target)}`;if(x.type==="count")return `${fmtNum(p)} / ${fmtNum(x.target)}${x.unit?" "+esc(x.unit):""}`;return "";}
+function rolloverGoals(g=G){ // las metas que se repiten se vuelven a crear vacías cada lunes
+  const cw=weekStart(today()),last={};let n=0;
+  g.goals.forEach(x=>{const k=x.series||x.id;if(!last[k]||x.week>last[k].week)last[k]=x;});
+  Object.values(last).forEach(x=>{if(x.repeat&&x.week<cw){g.goals.push({...x,id:uid("g"),series:x.series||x.id,week:cw,prog:0,doneAt:null});n++;}});
+  return n;
+}
+const weekGoals=()=>{const cw=weekStart(today());return G.goals.filter(x=>x.week===cw);};
+const hoursGoalOf=id=>weekGoals().find(x=>x.type==="hours"&&x.skill===id);
+function goalsMet(){return (G.goalsLegacy||0)+G.goals.filter(goalOk).length;}
 function badgeProgress(b){
   switch(b.type){
     case"entries":return G.log.length;
@@ -525,13 +564,12 @@ function doQuick(id){
 // ══════════════════════════════════════════════════════════════
 const tWorked=(t=G.timer,now=Date.now())=>t?t.acc+(t.phase==="work"&&t.segStart?now-t.segStart:0):0;
 const tSinceBreak=(t=G.timer,now=Date.now())=>t.sbAcc+(t.phase==="work"&&t.segStart?now-t.segStart:0);
-function blockOf(id){const b=CONFIG.blockPresets.find(x=>x.id===id);return b&&b.w?{w:b.w,b:b.b}:null;}
 
 function timerStart(skillId){
   if(G.timer){flash("Ya hay un cronómetro en marcha");return;}
   if(!skillOf(skillId)){flash("Elegí una habilidad");return;}
   const now=Date.now();
-  G.timer={skill:skillId,title:"",startAt:now,acc:0,sbAcc:0,segStart:now,phase:"work",breakStart:null,breakMin:0,limitMin:G.timerPrefs.limit||0,block:blockOf(G.timerPrefs.block),fired:{}};
+  G.timer={skill:skillId,title:"",startAt:now,acc:0,sbAcc:0,segStart:now,phase:"work",breakStart:null,breakMin:0,limitMin:G.timerPrefs.limit||0,block:G.timerPrefs.block?{w:G.timerPrefs.block.w,b:G.timerPrefs.block.b}:null,fired:{}};
   G.lastSkill=skillId;S.tName=undefined;audioInit();if(G.timer.limitMin||G.timer.block)askNotif();save();
 }
 function timerBreak(min,at=Date.now()){
@@ -800,7 +838,7 @@ function timerCard(){
   const t=G.timer;
   if(!t){
     if(S.tName===undefined){const l=skillOf(G.lastSkill)||recentSkills()[0];S.tName=l?l.name:"";}
-    const p=G.timerPrefs;const lbl=[p.limit?`Límite ${fmtDur(p.limit)}`:"Sin límite",p.block!=="off"?(CONFIG.blockPresets.find(b=>b.id===p.block)||{}).l:""].filter(Boolean).join(" · ");
+    const p=G.timerPrefs;const lbl=[p.limit?`Límite ${fmtDur(p.limit)}`:"Sin límite",p.block?`Bloques ${p.block.w}/${p.block.b}`:""].filter(Boolean).join(" · ");
     return `<div class="card mt12"><div class="between"><div class="kicker">Cronómetro</div><button class="chip pop" data-a="sheet" data-v="limit">${ic("bell",12)} ${lbl}</button></div>
       <div class="timer-big mt16" style="color:var(--mute)">00:00:00</div>
       <input class="title-in mt16" id="t-name" data-i="tName" value="${esc(S.tName)}" placeholder="¿En qué vas a trabajar?" maxlength="40" autocomplete="off" enterkeyhint="go">
@@ -840,10 +878,21 @@ SCREENS.today=()=>{
   if(other.length)h+=`<div class="chips mt8 wrapy">${other.map(q=>{const n=ents.filter(e=>e.quick===q.id).length;return `<button class="chip pop" data-a="quick" data-id="${q.id}">${ic("plus",12)} ${esc(q.name)}${n?` · ${n} hoy`:""}</button>`;}).join("")}</div>`;
   if(!G.quick.length)h+=`<div class="t2" style="margin:0 4px">Sin hábitos. Agregalos desde "Editar".</div>`;
   // Metas
-  const ws=weekStart(t);const goals=G.skills.filter(s=>s.goalMin>0);
-  h+=sec("Metas de la semana",`<button class="pop" data-a="sheet" data-v="goal">${goals.length?`${goals.filter(s=>minRange(ws,"9999",s.id)>=s.goalMin).length}/${goals.length} cumplidas · `:""}+ Agregar</button>`);
-  if(goals.length)h+=`<div class="card" style="padding:6px 16px 10px">${goals.map((s,i)=>{const m=minRange(ws,"9999",s.id);const ok=m>=s.goalMin;return `<button class="pop" data-a="openSkill" data-id="${s.id}" style="display:block;width:100%;padding:10px 0;${i?"border-top:1px solid var(--line)":""}"><div class="between"><span style="font-size:14px;font-weight:600">${esc(s.name)}</span><span class="t3 mono">${ok?ic("check",11)+" ":""}${fmtH(m)} / ${fmtH(s.goalMin)}</span></div><div class="bar thin mt8"><i style="width:${Math.min(100,m/s.goalMin*100)}%"></i></div></button>`;}).join("")}</div>`;
-  else h+=`<button class="btn pop" data-a="sheet" data-v="goal">${ic("target",15)} Poner una meta semanal</button>`;
+  if(rolloverGoals())save();
+  const wg=weekGoals();
+  h+=sec("Metas de la semana",`<button class="pop" data-a="goalNew">${wg.length?`${wg.filter(goalOk).length}/${wg.length} cumplidas · `:""}+ Agregar</button>`);
+  if(wg.length)h+=`<div class="card" style="padding:2px 16px">${wg.map((x,i)=>{const ok=goalOk(x),T=x.type;const sk=skillOf(x.skill);
+    const meta=[statOf(x.stat).name,x.title&&sk?esc(sk.name):"",goalAmount(x)].filter(Boolean).join(" · ");
+    return `<div class="row" style="gap:12px;padding:12px 0;${i?"border-top:1px solid var(--line)":""}">
+      ${T==="done"?`<button class="check pop ${ok?"on":""}" data-a="goalToggle" data-id="${x.id}" aria-label="Marcar">${ok?ic("check",14,"var(--inv)"):""}</button>`:""}
+      <button class="f1 minw0 pop" data-a="goalEdit" data-id="${x.id}" style="text-align:left;display:block">
+        <div style="font-size:14.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;${T==="done"&&ok?"color:var(--dim);text-decoration:line-through":""}">${esc(goalName(x))}</div>
+        <div class="t3" style="margin-top:3px">${ok&&T!=="done"?ic("check",11)+" ":""}${meta}</div>
+        ${T!=="done"?`<div class="bar thin mt8"><i style="width:${Math.min(100,goalProg(x)/goalTarget(x)*100)}%"></i></div>`:""}
+      </button>
+      ${T==="count"?`<button class="btn sm pop" data-a="goalInc" data-id="${x.id}" style="width:auto;padding:8px 14px;flex-shrink:0">+1</button>`:""}
+    </div>`;}).join("")}</div>`;
+  else h+=`<button class="btn pop" data-a="goalNew">${ic("target",15)} Poner una meta semanal</button>`;
   return h+`<div class="foot">ASEND</div></div>`;
 };
 
@@ -862,8 +911,8 @@ SCREENS.skills=()=>{
     STATS.forEach(st=>{const list=G.skills.filter(s=>s.stat===st.id);
       h+=sec(st.name)+`<div class="t3" style="margin:-4px 4px 10px;line-height:1.45">${st.desc}</div>`;
       if(!list.length)h+=`<div class="t2" style="margin:0 4px 8px">${S.edit?"Sin actividades.":"Todavía no tenés actividades acá. Tocá Editar para agregar."}</div>`;
-      list.forEach(s=>{const wm=minRange(ws,"9999",s.id);const live=G.timer&&G.timer.skill===s.id&&G.timer.phase!=="done";
-        h+=`<button class="item pop" data-a="${S.edit?"delSkill":"openSkill"}" data-id="${s.id}"><div class="ico">${ic(st.icon,18)}</div><div class="f1 minw0"><div class="t1 ellip">${esc(s.name)}</div><div class="t2">${s.goalMin?`${fmtH(wm)} de ${fmtH(s.goalMin)} esta semana`:`${fmtH(wm)} esta semana · ${fmtH(minRange("0000","9999",s.id))} en total`}</div>${s.goalMin?`<div class="bar thin mt6"><i style="width:${Math.min(100,wm/s.goalMin*100)}%"></i></div>`:""}</div>${S.edit?ic("trash",17,"var(--danger)"):live?'<span class="dot"></span>':ic("fwd",16,"var(--mute)")}</button>`;});
+      list.forEach(s=>{const wm=minRange(ws,"9999",s.id);const hg=hoursGoalOf(s.id);const live=G.timer&&G.timer.skill===s.id&&G.timer.phase!=="done";
+        h+=`<button class="item pop" data-a="${S.edit?"delSkill":"openSkill"}" data-id="${s.id}"><div class="ico">${ic(st.icon,18)}</div><div class="f1 minw0"><div class="t1 ellip">${esc(s.name)}</div><div class="t2">${hg?`${fmtH(wm)} de ${fmtH(hg.target)} esta semana`:`${fmtH(wm)} esta semana · ${fmtH(minRange("0000","9999",s.id))} en total`}</div>${hg?`<div class="bar thin mt6"><i style="width:${Math.min(100,wm/hg.target*100)}%"></i></div>`:""}</div>${S.edit?ic("trash",17,"var(--danger)"):live?'<span class="dot"></span>':ic("fwd",16,"var(--mute)")}</button>`;});
       if(S.edit)h+=`<button class="btn sm pop mt8" data-a="sheet" data-v="skillEdit" data-k="${st.id}" style="width:100%;border-style:dashed">${ic("plus",15)} Agregar en ${st.name}</button>`;});
     if(S.edit)h+=`<div class="t3" style="text-align:center;margin-top:14px">Tocá una actividad para eliminarla. Para cambiarle el nombre o la categoría, entrá y usá el lápiz.</div>`;
   }else{
@@ -889,8 +938,9 @@ SCREENS.skill=()=>{
   let h=topBar(`<button class="icon-btn pop" data-a="sheet" data-v="skillEdit" data-id="${s.id}">${ic("edit",17)}</button>`)+`<div class="wrap screen-in" style="padding-top:6px">`;
   h+=`<div class="card"><div class="row" style="gap:12px"><div class="ico" style="width:48px;height:48px">${ic(st.icon,22)}</div><div class="f1 minw0"><div class="ellip" style="font-size:20px;font-weight:700">${esc(s.name)}</div><div class="t3">${st.name}</div></div></div>`;
   h+=`<div class="grid3 mt16">${[["Hoy",minRange(t,t,s.id)],["Semana",wm],["Total",minRange("0000","9999",s.id)]].map(([l,m])=>`<div style="background:var(--card2);border-radius:12px;padding:10px;text-align:center"><div class="t3">${l}</div><div style="font-size:16px;font-weight:700;margin-top:2px">${fmtH(m)}</div></div>`).join("")}</div>`;
-  if(s.goalMin)h+=`<button class="pop" data-a="sheet" data-v="goal" data-id="${s.id}" style="display:block;width:100%;margin-top:16px"><div class="between"><span class="t3">Meta semanal ${ic("edit",11)}</span><span class="t3 mono">${fmtH(wm)} / ${fmtH(s.goalMin)}</span></div><div class="bar mt6"><i style="width:${Math.min(100,wm/s.goalMin*100)}%"></i></div></button>`;
-  else h+=`<button class="btn sm pop mt12" data-a="sheet" data-v="goal" data-id="${s.id}" style="margin:12px auto 0">${ic("target",14)} Poner meta semanal</button>`;
+  const hg=hoursGoalOf(s.id);
+  if(hg)h+=`<button class="pop" data-a="goalEdit" data-id="${hg.id}" style="display:block;width:100%;margin-top:16px"><div class="between"><span class="t3">Meta semanal ${ic("edit",11)}</span><span class="t3 mono">${fmtH(wm)} / ${fmtH(hg.target)}</span></div><div class="bar mt6"><i style="width:${Math.min(100,wm/hg.target*100)}%"></i></div></button>`;
+  else h+=`<button class="btn sm pop mt12" data-a="goalNew" data-id="${s.id}" style="margin:12px auto 0">${ic("target",14)} Poner meta semanal</button>`;
   h+=`<div class="grid2 mt12">${live?`<button class="btn primary pop" data-a="tab" data-v="today"><span class="dot" style="background:var(--inv)"></span> <span data-live="mini">${short(tWorked())}</span></button>`:G.timer?`<button class="btn pop" disabled>Cronómetro ocupado</button>`:`<button class="btn primary pop" data-a="startWith" data-id="${s.id}">${ic("play",14,"currentColor",true)} Empezar</button>`}<button class="btn pop" data-a="manual" data-v="${t}" data-skill="${s.id}">${ic("plus",15)} Registrar</button></div></div>`;
   h+=`<div class="mt12">${progressCard("sk:"+s.id,false)}</div>`;
   h+=`<div class="seg mt16"><button class="${S.skillTab==="progress"?"on":""}" data-a="skillTab" data-v="progress">Progreso</button><button class="${S.skillTab==="resources"?"on":""}" data-a="skillTab" data-v="resources">Recursos</button></div>`;
@@ -1078,13 +1128,17 @@ function sheetHTML(){
   else if(sh.type==="tSkillPick")b=`<h3>Cambiar habilidad</h3><div class="mt12">${recentSkills().map(s=>`<button class="item pop" data-a="tSetSkill" data-id="${s.id}" style="${G.timer&&G.timer.skill===s.id?"border-color:var(--text)":""}"><div class="ico">${ic(statOf(s.stat).icon,18)}</div><div class="f1 t1">${esc(s.name)}</div>${G.timer&&G.timer.skill===s.id?ic("check",16):""}</button>`).join("")}</div>`;
   else if(sh.type==="quickPick")b=`<h3>Hábito o acción rápida</h3><div class="mt12">${G.quick.map(q=>{const done=q.daily&&G.log.some(e=>e.quick===q.id&&e.day===today());return `<button class="item pop" data-a="quick" data-id="${q.id}" style="${done?"opacity:.5":""}"><div class="ico">${ic(done?"check":"plus",17)}</div><div class="f1"><div class="t1">${esc(q.name)}</div><div class="t2">+${q.xp} XP${done?" · hecho hoy":""}</div></div></button>`;}).join("")||`<div class="t2">No tenés hábitos cargados.</div>`}</div><button class="btn ghost sm pop mt8" data-a="nav" data-v="habits" style="margin:8px auto 0">Editar hábitos</button>`;
   else if(sh.type==="limit"){
-    const t=G.timer;const cl=t?t.limitMin:G.timerPrefs.limit;const cb=t?(t.block?CONFIG.blockPresets.find(x=>x.w===t.block.w&&x.b===t.block.b)?.id||"custom":"off"):G.timerPrefs.block;
+    const t=G.timer;const cl=t?t.limitMin:G.timerPrefs.limit;const cb=t?t.block:G.timerPrefs.block;const isB=x=>cb&&x.w===cb.w&&x.b===cb.b;const saved=G.timerPrefs.blocks.slice().sort((a,b)=>a.w-b.w||a.b-b.b);
     b=`<h3>Límite y descansos</h3><div class="t2">${t?"Se aplica a esta sesión.":"Se usa al empezar el cronómetro."}</div>
     <div class="lbl">Límite de tiempo</div><div class="t3" style="margin:-2px 2px 8px">Al llegar suena una alarma y el cronómetro se detiene.</div>
     <div class="chips wrapy"><button class="chip pop ${!cl?"on":""}" data-a="setLimit" data-v="0">Sin límite</button>${CONFIG.limitOptions.map(m=>`<button class="chip pop ${cl===m?"on":""}" data-a="setLimit" data-v="${m}">${fmtDur(m)}</button>`).join("")}</div>
     <div class="row mt8" style="gap:8px"><input class="field" id="lim-custom" type="number" min="1" max="720" inputmode="numeric" placeholder="Otro (minutos)" value="${cl&&!CONFIG.limitOptions.includes(cl)?cl:""}"><button class="btn sm pop" data-a="setLimitCustom">Aplicar</button></div>
-    <div class="lbl">Bloques de trabajo y descanso</div><div class="t3" style="margin:-2px 2px 8px">Trabajo / descanso en minutos. Al terminar cada bloque suena la alarma y empieza el descanso.</div>
-    <div class="chips wrapy">${CONFIG.blockPresets.map(p=>`<button class="chip pop ${cb===p.id?"on":""}" data-a="setBlock" data-v="${p.id}">${p.l}</button>`).join("")}</div>
+    <div class="lbl">Bloques de trabajo y descanso</div><div class="t3" style="margin:-2px 2px 10px;line-height:1.45">Al terminar cada bloque de trabajo suena la alarma y empieza el descanso.</div>
+    <div class="grid2"><button class="opt-card pop ${!cb?"on":""}" data-a="setBlock" data-v="off"><b>Sin bloques</b><span>Trabajo seguido</span></button>${saved.map(x=>`<button class="opt-card pop ${isB(x)?"on":""}" data-a="setBlock" data-w="${x.w}" data-b="${x.b}"><b>${fmtDur(x.w)}</b><span>+ ${fmtDur(x.b)} de descanso</span></button>`).join("")}</div>
+    <div class="lbl" style="margin-top:18px">Personalizado</div>
+    <div class="grid2"><label class="mini-field"><span>Trabajo (min)</span><input class="field" id="blk-w" type="number" min="1" max="300" inputmode="numeric" placeholder="45"></label><label class="mini-field"><span>Descanso (min)</span><input class="field" id="blk-b" type="number" min="1" max="120" inputmode="numeric" placeholder="10"></label></div>
+    <button class="btn sm pop mt8" data-a="blockCustom" style="width:100%">Usar y guardar</button>
+    <div class="t3" style="margin:8px 2px 0;line-height:1.45">Se guardan tus últimas ${CONFIG.blockSaved}. Si agregás una nueva, se borra la que hace más tiempo no usás.</div>
     <button class="btn primary mt16 pop" data-a="closeSheet">Listo</button>`;
   }
   else if(sh.type==="breakPick")b=`<h3>Descanso</h3><div class="t2">El tiempo de descanso no se cuenta. Si elegís una duración, suena una alarma al terminar.</div><div class="grid3 mt16">${CONFIG.breakOptions.map(m=>`<button class="pop" data-a="doBreak" data-v="${m}" style="padding:16px 6px;border-radius:14px;background:var(--card2);border:1px solid var(--line);text-align:center;font-size:16px;font-weight:600">${m} min</button>`).join("")}<button class="pop" data-a="doBreak" data-v="0" style="padding:16px 6px;border-radius:14px;background:var(--card2);border:1px solid var(--line);text-align:center;font-size:14px;font-weight:600">Pausa libre</button></div>`;
@@ -1121,12 +1175,18 @@ function sheetHTML(){
     b=`<h3>${esc(m.name)}</h3><div class="t2">${statOf(m.stat).name} · +${m.xpR} XP${m.doneAt?" · completada "+prettyDay(m.doneAt).toLowerCase():""}</div>${m.proof&&m.proof.text?`<div class="lbl">Cómo la lograste</div><div class="bubble" style="font-size:14px;line-height:1.5;white-space:pre-wrap">${esc(m.proof.text)}</div>`:""}${m.proof&&m.proof.photo?`<img src="${m.proof.photo}" alt="" style="width:100%;border-radius:12px;margin-top:6px">`:""}${m.steps.length?`<div class="lbl">Etapas</div><div class="card" style="padding:4px 16px">${m.steps.map((x,i)=>`<div class="between" style="padding:10px 0;${i?"border-top:1px solid var(--line)":""}"><span style="font-size:14px">${esc(x.name)}</span><span class="t3">${x.doneAt?prettyDay(x.doneAt):""}</span></div>`).join("")}</div>`:""}<button class="btn mt16 pop" data-a="closeSheet">Cerrar</button>`;}
   else if(sh.type==="statsHelp")b=`<h3>Categorías</h3><div class="t2">Cada actividad suma horas y XP a una sola categoría. Si dudás, elegí la que más se parezca: siempre la podés cambiar después desde el lápiz de la actividad.</div>${STATS.map(st=>`<div class="card mt12" style="padding:14px"><div class="row" style="gap:10px"><div class="ico" style="width:34px;height:34px">${ic(st.icon,17)}</div><div class="t1">${st.name}</div></div><div style="font-size:13.5px;line-height:1.5;margin-top:10px">${st.desc}</div><div class="t2" style="margin-top:6px">${st.why}</div><div class="t3" style="margin-top:8px;line-height:1.5">Ejemplos: ${st.examples.join(" · ")}</div></div>`).join("")}<button class="btn primary mt16 pop" data-a="closeSheet">Entendido</button>`;
   else if(sh.type==="newStat")b=`<h3>«${esc(sh.name)}» es nueva</h3><div class="t2">Se crea como actividad propia, con su historial de horas. ¿A qué categoría suma?</div><div class="mt12">${STATS.map(st=>statOption("pickStat",st,false)).join("")}</div>`;
-  else if(sh.type==="goal"){const s=sh.id?skillOf(sh.id):null;const curG=s?s.goalMin:0;
-    b=`<h3>Meta semanal</h3><div class="t2">${s?`Horas por semana para «${esc(s.name)}».`:"Elegí la actividad y cuántas horas por semana."} La semana va de lunes a domingo.</div>`;
-    if(!s)b+=`<div class="lbl">Actividad</div><select class="field" id="g-skill">${recentSkills().map(x=>`<option value="${x.id}">${esc(x.name)}${x.goalMin?` (meta: ${fmtH(x.goalMin)})`:""}</option>`).join("")}</select>`;
-    b+=`<div class="lbl">Horas por semana</div><div class="grid3">${[1,2,3,5,7,10].map(hh=>`<button class="pop" data-a="setGoal" data-v="${hh*60}" style="padding:16px 6px;border-radius:14px;border:1px solid ${curG===hh*60?"var(--text)":"var(--line)"};background:${curG===hh*60?"var(--fill)":"var(--card2)"};color:${curG===hh*60?"var(--inv)":"var(--text)"};text-align:center;font-size:17px;font-weight:600">${hh} h</button>`).join("")}</div>
-    <div class="row mt8" style="gap:8px"><input class="field" id="g-custom" type="number" min="0.5" max="80" step="0.5" inputmode="decimal" placeholder="Otra cantidad (horas)" value="${curG&&![1,2,3,5,7,10].includes(curG/60)?curG/60:""}"><button class="btn sm pop" data-a="setGoalCustom">Aplicar</button></div>
-    ${curG?`<button class="btn ghost danger sm pop mt12" data-a="setGoal" data-v="0" style="margin:12px auto 0">Quitar meta</button>`:""}`;}
+  else if(sh.type==="goal"&&S.gf){const f=S.gf;const T=f.type;const sks=G.skills.filter(x=>x.stat===f.stat);
+    const ph=T==="done"?"Ej: Terminar el capítulo 3 del libro":T==="count"?"Ej: Leer el libro de inglés":"Ej: Practicar listening";
+    b=`<h3>${f.id?"Editar meta":"Nueva meta semanal"}</h3><div class="t2">La semana va de lunes a domingo.</div>
+    <div class="lbl">Tipo de meta</div><div class="grid3">${GOAL_TYPES.map(x=>`<button class="opt-card pop ${T===x.id?"on":""}" data-a="gfType" data-v="${x.id}"><b>${x.l}</b><span>${x.d}</span></button>`).join("")}</div>
+    <div class="lbl">${T==="hours"?"Nombre (opcional)":"¿Qué buscás lograr?"}</div><input class="field" data-i="gf" data-k="title" maxlength="80" placeholder="${ph}" value="${esc(f.title)}" style="font-size:16px;font-weight:600">
+    <div class="lbl">Categoría</div><div class="chips wrapy">${STATS.map(st=>`<button class="chip pop ${f.stat===st.id?"on":""}" data-a="gfStat" data-v="${st.id}">${ic(st.icon,12)} ${st.name}</button>`).join("")}</div>
+    <div class="lbl">Actividad${T==="hours"?"":" (opcional)"}</div><select class="field" data-c="gfSkill"><option value="">${T==="hours"?"Elegí una actividad":"Ninguna"}</option>${sks.map(x=>`<option value="${x.id}" ${f.skill===x.id?"selected":""}>${esc(x.name)}</option>`).join("")}</select>
+    ${T==="hours"&&!sks.length?`<div class="t3" style="margin:6px 2px 0">No hay actividades en esta categoría.</div>`:""}`;
+    if(T==="count")b+=`<div class="grid2" style="margin-top:14px"><label class="mini-field"><span>Objetivo</span><input class="field" data-i="gf" data-k="count" type="number" min="0" step="any" inputmode="decimal" placeholder="100" value="${esc(f.count)}"></label><label class="mini-field"><span>Unidad</span><input class="field" data-i="gf" data-k="unit" maxlength="20" placeholder="páginas, km, veces" value="${esc(f.unit)}"></label></div>${f.id?`<label class="mini-field" style="margin-top:12px"><span>Llevás</span><input class="field" data-i="gf" data-k="prog" type="number" min="0" step="any" inputmode="decimal" value="${esc(f.prog)}"></label>`:""}`;
+    if(T==="hours")b+=`<div class="lbl">Horas por semana</div><div class="grid3">${CONFIG.goalHours.map(hh=>`<button class="opt-card pop ${f.hours===hh*60&&!f.hcustom?"on":""}" data-a="gfHours" data-v="${hh*60}" style="align-items:center"><b style="font-size:16px">${hh} h</b></button>`).join("")}</div><input class="field mt8" data-i="gf" data-k="hcustom" type="number" min="0.5" max="80" step="0.5" inputmode="decimal" placeholder="Otra cantidad (horas)" value="${esc(f.hcustom)}">`;
+    b+=`<div class="between" style="margin-top:18px;gap:12px"><div class="minw0"><div style="font-size:14px;font-weight:600">Repetir cada semana</div><div class="t3" style="margin-top:2px">Cada lunes se vuelve a crear vacía</div></div>${switchBtn(f.repeat,"gfRepeat","")}</div>
+    <button class="btn primary mt16 pop" data-a="goalSave">${f.id?"Guardar":"Agregar meta"}</button>${f.id?`<button class="btn ghost danger sm pop" data-a="goalDel" style="margin:10px auto 0">Borrar meta</button>`:""}`;}
   else if(sh.type==="soundNew"&&TMP_SOUND){const x=TMP_SOUND;const long=x.kind==="tap"&&x.dur>CONFIG.tapMaxSec;
     b=`<h3>${x.kind==="tap"?"Nuevo sonido al tocar":"Nueva alarma"}</h3><div class="t2">Duración: ${fmtSec(x.dur)}${long?` · se va a usar solo el primer${CONFIG.tapMaxSec>1?"os":""} ${CONFIG.tapMaxSec} s`:""}</div><div class="lbl">Nombre</div><input class="field" id="snd-name" maxlength="30" value="${esc(x.name)}"><button class="btn mt12 pop" data-a="previewSound" data-v="tmp" data-kind="${x.kind}">${ic("play",13,"currentColor",true)} Escuchar</button><button class="btn primary mt8 pop" data-a="saveSound">Guardar y usar</button>`;}
   else if(sh.type==="soundEdit"){const x=SOUNDS.find(y=>y.id===sh.id);if(!x)return "";b=`<h3>Editar sonido</h3><div class="t2">${x.kind==="tap"?"Sonido al tocar":"Alarma"} · ${fmtSec(x.dur)}</div><div class="lbl">Nombre</div><input class="field" id="snd-name" maxlength="30" value="${esc(x.name)}"><button class="btn primary mt12 pop" data-a="renameSound">Guardar nombre</button><button class="btn danger mt8 pop" data-a="delSound">${ic("trash",15)} Eliminar sonido</button>`;}
@@ -1175,12 +1235,31 @@ const H={
   tFinish(){timerFinish();render();},
   setLimit(d){const v=Number(d.v);applyLimit(v);},
   setLimitCustom(){const v=parseInt(val("lim-custom"));if(!v||v<1){flash("Poné los minutos");return;}applyLimit(v);},
-  setBlock(d){G.timerPrefs.block=d.v;if(G.timer){G.timer.block=blockOf(d.v);G.timer.fired.block=false;}save();render();},
+  setBlock(d){useBlock(d.v==="off"?null:{w:Number(d.w),b:Number(d.b)});},
+  blockCustom(){const w=parseInt(val("blk-w"),10),b=parseInt(val("blk-b"),10);
+    if(!(w>=1&&w<=300)){flash("Trabajo: entre 1 y 300 minutos");return;}if(!(b>=1&&b<=120)){flash("Descanso: entre 1 y 120 minutos");return;}
+    useBlock({w,b});flash(`Bloques de ${fmtDur(w)} / ${fmtDur(b)}`);},
+  goalNew(d){const sk=d.id?skillOf(d.id):null;S.gf={id:null,type:sk?"hours":"done",title:"",stat:sk?sk.stat:STATS[0].id,skill:sk?sk.id:null,hours:sk?120:0,hcustom:"",count:"",unit:"",prog:"",repeat:!!sk};S.sheet={type:"goal"};render();},
+  goalEdit(d){const x=G.goals.find(y=>y.id===d.id);if(!x)return;S.gf={id:x.id,type:x.type,title:x.title,stat:x.stat,skill:x.skill,hours:x.type==="hours"?x.target:0,hcustom:x.type==="hours"&&!CONFIG.goalHours.includes(x.target/60)?String(x.target/60):"",count:x.type==="count"?String(x.target):"",unit:x.unit||"",prog:x.type==="count"?String(x.prog||0):"",repeat:!!x.repeat};S.sheet={type:"goal"};render();},
+  gfType(d){S.gf.type=d.v;if(!S.gf.id)S.gf.repeat=d.v==="hours";if(d.v==="hours"&&S.gf.skill&&!skillOf(S.gf.skill))S.gf.skill=null;render();},
+  gfStat(d){S.gf.stat=d.v;const sk=skillOf(S.gf.skill);if(sk&&sk.stat!==d.v)S.gf.skill=null;render();},
+  gfHours(d){S.gf.hours=Number(d.v);S.gf.hcustom="";render();},
+  gfRepeat(){S.gf.repeat=!S.gf.repeat;render();},
+  goalSave(){const f=S.gf;if(!f)return;const title=f.title.trim().slice(0,80);let target=1;
+    if(f.type!=="hours"&&!title){flash("Escribí qué buscás lograr");return;}
+    if(f.type==="hours"){if(!skillOf(f.skill)){flash("Elegí la actividad");return;}const hc=parseFloat(String(f.hcustom).replace(",","."));target=hc>0?Math.round(hc*60):f.hours;if(!(target>0)){flash("Elegí cuántas horas");return;}}
+    if(f.type==="count"){target=parseFloat(String(f.count).replace(",","."));if(!(target>0)){flash("Poné el objetivo");return;}}
+    const data={type:f.type,title,stat:f.stat,skill:skillOf(f.skill)?f.skill:null,target,unit:f.type==="count"?f.unit.trim().slice(0,20):"",repeat:f.repeat};
+    let x=f.id&&G.goals.find(y=>y.id===f.id);
+    if(x){const ser=x.series||x.id;if(x.type!==f.type){x.doneAt=null;x.prog=0;}Object.assign(x,data);if(f.type==="count"){const p=parseFloat(String(f.prog).replace(",","."));x.prog=p>=0?p:0;}if(!f.repeat)G.goals.forEach(y=>{if((y.series||y.id)===ser)y.repeat=false;});}
+    else{x={id:uid("g"),week:weekStart(today()),...data,prog:0,doneAt:null};G.goals.push(x);}
+    S.sheet=null;S.gf=null;checkBadges();save();render();flash(f.id?"Meta guardada":"Meta agregada");},
+  goalDel(){const f=S.gf;const x=f&&G.goals.find(y=>y.id===f.id);if(!x)return;askConfirm("¿Borrar esta meta? Si se repetía, deja de repetirse.","Borrar",()=>{const ser=x.series||x.id;G.goals=G.goals.filter(y=>y!==x);G.goals.forEach(y=>{if((y.series||y.id)===ser)y.repeat=false;});S.gf=null;save();});},
+  goalToggle(d){const x=G.goals.find(y=>y.id===d.id);if(!x)return;x.doneAt=x.doneAt?null:today();if(x.doneAt){checkBadges();flash("Meta cumplida");}save();render();},
+  goalInc(d){const x=G.goals.find(y=>y.id===d.id);if(!x)return;const was=goalOk(x);x.prog=(x.prog||0)+1;if(!was&&goalOk(x)){checkBadges();flash("Meta cumplida");}save();render();},
   finishSave(){const t=G.timer;const r=readTimeForm();if(!r||!t)return;addEntry({kind:"time",via:"timer",...r});G.timer=null;G.lastSkill=r.skill;S.tName=undefined;S.sheet=null;unwake();save();flash(`${fmtDur(r.minutes)} en ${skillOf(r.skill).name} · +${xpOfMin(r.minutes)} XP`);render();},
   finishResume(){const t=G.timer;if(!t)return;if(t.fired.limit)t.limitMin=0;t.fired.limit=false;t.title=val("m-title")||t.title;t.phase="work";t.segStart=Date.now();S.sheet=null;save();render();},
   finishDiscard(){askConfirm("¿Descartar esta sesión sin guardar el tiempo?","Descartar",()=>{G.timer=null;unwake();save();});},
-  setGoal(d){applyGoal(Number(d.v));},
-  setGoalCustom(){const v=parseFloat(val("g-custom").replace(",","."));if(!v||v<=0){flash("Poné las horas");return;}applyGoal(Math.round(v*60));},
   // Registros
   manual(d,el){S.sheet={type:"manual",day:d.v||today(),skill:el.dataset.skill};render();},
   durFill(d){const m=Number(d.v);const h=document.getElementById("m-h"),mm=document.getElementById("m-m");if(h)h.value=Math.floor(m/60);if(mm)mm.value=m%60;},
@@ -1197,7 +1276,7 @@ const H={
     if(s){const ns=val("sk-stat");if(ns!==s.stat){G.log.forEach(e=>{if(e.skill===s.id&&e.stat!==ns){changeXP(e.stat,-e.xp);e.stat=ns;changeXP(ns,e.xp);}});}if(findSkill(name)&&findSkill(name).id!==s.id){flash("Ya existe una actividad con ese nombre");return;}s.name=name;s.stat=ns;}
     else{if(findSkill(name)){flash("Ya existe una actividad con ese nombre");return;}createSkill(name,val("sk-stat"));}
     S.sheet=null;checkBadges();save();render();flash(s?"Habilidad actualizada":"Habilidad creada");},
-  delSkill(d){const s=skillOf(d.id);if(!s)return;askConfirm(`¿Eliminar "${s.name}" con sus notas, fotos y recursos? Las horas registradas se conservan en el historial.`,"Eliminar",()=>{G.skills=G.skills.filter(x=>x.id!==d.id);G.featuredSkills=G.featuredSkills.filter(x=>x!==d.id);if(G.timer&&G.timer.skill===d.id){G.timer=null;unwake();}if(cur()==="skill")S.stack.pop();save();});},
+  delSkill(d){const s=skillOf(d.id);if(!s)return;askConfirm(`¿Eliminar "${s.name}" con sus notas, fotos y recursos? Las horas registradas se conservan en el historial.`,"Eliminar",()=>{G.skills=G.skills.filter(x=>x.id!==d.id);G.goals=G.goals.filter(x=>!(x.type==="hours"&&x.skill===d.id));G.goals.forEach(x=>{if(x.skill===d.id)x.skill=null;});G.featuredSkills=G.featuredSkills.filter(x=>x!==d.id);if(G.timer&&G.timer.skill===d.id){G.timer=null;unwake();}if(cur()==="skill")S.stack.pop();save();});},
   addNote(){const t=val("note-in");if(!t)return;curSkill().notes.unshift({id:uid("n"),text:t,date:today(),time:hm()});save();render();},
   delNote(d){const s=curSkill();askConfirm("¿Eliminar esta nota?","Eliminar",()=>{s.notes=s.notes.filter(n=>n.id!==d.id);save();});},
   delPhoto(d){const s=curSkill();askConfirm("¿Eliminar esta foto?","Eliminar",()=>{s.photos=s.photos.filter(p=>p.id!==d.id);save();});},
@@ -1246,9 +1325,14 @@ const H={
   exportData(){const blob=new Blob([JSON.stringify(G)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`asend-copia-${today()}.json`;document.body.appendChild(a);a.click();a.remove();flash("Copia descargada");},
   resetAll(){askConfirm("¿Borrar todo tu progreso? Exportá una copia antes.","Borrar todo",()=>{G=fresh();save();S.stack=["today"];});},
 };
-function applyGoal(min){
-  const id=S.sheet&&S.sheet.id||val("g-skill");const s=skillOf(id);if(!s)return;
-  s.goalMin=min;S.sheet=null;checkBadges();save();render();flash(min?`Meta: ${fmtH(min)} por semana en ${s.name}`:"Meta quitada");
+function useBlock(bk){
+  const tp=G.timerPrefs;
+  if(bk){const ex=tp.blocks.find(x=>x.w===bk.w&&x.b===bk.b);
+    if(ex)ex.used=Date.now();
+    else{tp.blocks.push({w:bk.w,b:bk.b,used:Date.now()});while(tp.blocks.length>CONFIG.blockSaved)tp.blocks.splice(tp.blocks.indexOf(tp.blocks.reduce((a,x)=>x.used<a.used?x:a)),1);}}
+  tp.block=bk?{w:bk.w,b:bk.b}:null;
+  if(G.timer){G.timer.block=bk?{w:bk.w,b:bk.b}:null;G.timer.fired.block=false;}
+  if(bk)askNotif();save();render();
 }
 function applyLimit(v){
   const t=G.timer;
@@ -1256,10 +1340,12 @@ function applyLimit(v){
   G.timerPrefs.limit=v;if(t){t.limitMin=v;t.fired.limit=false;}if(v)askNotif();save();render();
 }
 const INPUT={
+  gf(v,el){if(S.gf)S.gf[el.dataset.k]=v;},
   tName(v){S.tName=v;const c=document.getElementById("t-chips");if(c)c.innerHTML=chipsFor(v);},
   mName(v){const r=document.getElementById("m-statrow");if(r)r.style.display=v.trim()&&!findSkill(v)?"block":"none";},
 };
 const CHANGE={
+  gfSkill(v){if(S.gf)S.gf.skill=v||null;},
   pScope(v){S.pScope=v;render();},
   name(v){G.name=v.trim()||"Protagonista";save();},
   description(v){G.description=v.trim();save();},
